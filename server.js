@@ -5,6 +5,17 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 app.get('/', (_, res) => res.sendFile(__dirname + '/index.html'));
+app.get('/ice', async (_, res) => {
+  const id = process.env.CF_TURN_KEY_ID, tok = process.env.CF_TURN_API_TOKEN;
+  if (!id || !tok) return res.json({});
+  try {
+    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${id}/credentials/generate-ice-servers`, {
+      method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ttl: 86400 })
+    });
+    res.json(await r.json());
+  } catch { res.json({}); }
+});
 app.get('/config', (_, res) => res.json({ siteKey: process.env.TURNSTILE_SITE_KEY || '' }));
 
 const LOCK_MS = 15000, IDLE_MS = 90000, MAX_PER_IP = 2, BAN_MS = 3600000;

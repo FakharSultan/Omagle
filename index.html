@@ -40,7 +40,7 @@ fetch('/config').then(r=>r.json()).then(c=>{siteKey=c.siteKey;
  if(siteKey){const w=setInterval(()=>{if(window.turnstile){clearInterval(w);turnstile.render('#ts',{sitekey:siteKey,callback:t=>token=t})}},200)}});
 const err=m=>{$('err').style.display='block';$('err').textContent=m};
 const log=(t,me)=>{const d=document.createElement('div');d.textContent=(me?'You: ':'Stranger: ')+t;if(me)d.className='me';$('log').append(d);$('log').scrollTop=1e9};
-const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+let ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
 function activity(){if(socket)socket.emit('active')}
 ['mousemove','touchstart','keydown','click'].forEach(e=>{let t=0;addEventListener(e,()=>{if(Date.now()-t>5000){t=Date.now();activity()}})});
 
@@ -51,6 +51,7 @@ $('start').onclick=async()=>{
  try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true})}
  catch{return err('Camera and microphone are required.')}
  $('local').srcObject=stream;$('gate').style.display='none';$('chat').style.display='block';
+ try{const j=await (await fetch('/ice')).json();if(j.iceServers)ICE={iceServers:j.iceServers}}catch{}
  socket=io();
  socket.on('error-msg',m=>{$('chat').style.display='none';$('gate').style.display='block';err(m)});
  socket.on('banned',()=>{$('chat').style.display='none';$('gate').style.display='block';err('You are temporarily blocked after reports.')});
