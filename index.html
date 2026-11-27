@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Omagle</title>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<style>
+:root{--bg:#eef1f5;--ink:#1b2430;--acc:#2b57e6;--card:#fff;--mut:#6b7686;--bad:#c4332b}
+@media(prefers-color-scheme:dark){:root{--bg:#10141b;--ink:#e8edf5;--card:#1a212c;--mut:#93a0b3}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:28px;margin:8px 0 4px}p{color:var(--mut);margin:0 0 12px}
+.card{background:var(--card);border-radius:14px;padding:16px;margin-bottom:12px}
+button{font:inherit;border:0;border-radius:10px;padding:12px 18px;background:var(--acc);color:#fff;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}button.bad{background:var(--bad)}button.ghost{background:transparent;color:var(--ink);border:1px solid var(--mut)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.videos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+video{width:100%;aspect-ratio:4/3;background:#000;border-radius:12px;object-fit:cover}
+#remote.blur{filter:blur(24px)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}
+#log{height:150px;overflow:auto;font-size:15px}#log div{margin:3px 0}.me{color:var(--acc)}
+#msg{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--mut);background:var(--bg);color:var(--ink);font:inherit}
+#status{font-weight:600}#chat,#err{display:none}#err{color:var(--bad)}
+@media(max-width:560px){.videos{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Omagle</h1><p>Talk to a random person on video. No account needed.</p>
+<div class="card" id="gate">
+<label><input type="checkbox" id="adult"> I am 18 or older and accept the rules: no nudity, no harassment.</label>
+<div class="row"><div class="cf-turnstile" id="ts"></div></div>
+<button id="start">Start chatting</button><div id="err" role="alert"></div></div>
+<div id="chat">
+<div class="card"><div id="status">Waiting…</div>
+<div class="videos"><video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video></div>
+<div class="row"><button id="next">Next</button><button id="blur" class="ghost">Blur stranger</button><button id="report" class="bad">Report</button></div></div>
+<div class="card"><div id="log" aria-live="polite"></div>
+<div class="row"><input id="msg" placeholder="Type a message" maxlength="500"><button id="send">Send</button></div></div></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let socket,pc,stream,token='',lockTimer,siteKey='';
+fetch('/config').then(r=>r.json()).then(c=>{siteKey=c.siteKey;
+ if(siteKey){const w=setInterval(()=>{if(window.turnstile){clearInterval(w);turnstile.render('#ts',{sitekey:siteKey,callback:t=>token=t})}},200)}});
+const err=m=>{$('err').style.display='block';$('err').textContent=m};
+const log=(t,me)=>{const d=document.createElement('div');d.textContent=(me?'You: ':'Stranger: ')+t;if(me)d.className='me';$('log').append(d);$('log').scrollTop=1e9};
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+function activity(){if(socket)socket.emit('active')}
+['mousemove','touchstart','keydown','click'].forEach(e=>{let t=0;addEventListener(e,()=>{if(Date.now()-t>5000){t=Date.now();activity()}})});
+
+$('start').onclick=async()=>{
+ $('err').style.display='none';
+ if(!$('adult').checked)return err('Confirm you are 18+.');
+ if(siteKey&&!token)return err('Complete the human check first.');
+ try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true})}
+ catch{return err('Camera and microphone are required.')}
+ $('local').srcObject=stream;$('gate').style.display='none';$('chat').style.display='block';
+ socket=io();
+ socket.on('error-msg',m=>{$('chat').style.display='none';$('gate').style.display='block';err(m)});
+ socket.on('banned',()=>{$('chat').style.display='none';$('gate').style.display='block';err('You are temporarily blocked after reports.')});
+ socket.on('waiting',()=>{$('status').textContent='Looking for someone…';$('next').disabled=true;$('next').textContent='Next';closePC()});
+ socket.on('idle-kicked',()=>{$('status').textContent='Removed for inactivity.';$('next').disabled=false;$('next').textContent='Find someone'});
+ socket.on('matched',async({initiator,lockMs})=>{
+  $('status').textContent='Connected';$('log').innerHTML='';startLock(lockMs);setupPC();
+  if(initiator){const o=await pc.createOffer();await pc.setLocalDescription(o);socket.emit('signal',{sdp:pc.localDescription})}});
+ socket.on('signal',async d=>{
+  if(d.sdp){await pc.setRemoteDescription(d.sdp);
+   if(d.sdp.type==='offer'){const a=await pc.createAnswer();await pc.setLocalDescription(a);socket.emit('signal',{sdp:pc.localDescription})}}
+  else if(d.ice){try{await pc.addIceCandidate(d.ice)}catch{}}});
+ socket.on('chat',t=>log(t));
+ socket.on('partner-left',()=>{clearInterval(lockTimer);closePC();$('status').textContent='Stranger left. Searching…';socket.emit('next')});
+ socket.on('locked',ms=>{$('status').textContent='Please wait '+Math.ceil(ms/1000)+'s before skipping'});
+ socket.on('reported',()=>{closePC();clearInterval(lockTimer);$('status').textContent='Reported. Finding a new person…';$('log').innerHTML='';socket.emit('next')});
+ socket.on('connect',()=>socket.emit('start',{token,adult:true}));
+};
+function setupPC(){closePC();pc=new RTCPeerConnection(ICE);
+ stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+ pc.ontrack=e=>{$('remote').srcObject=e.streams[0]};
+ pc.onicecandidate=e=>{if(e.candidate)socket.emit('signal',{ice:e.candidate})}}
+function closePC(){if(pc){pc.close();pc=null}$('remote').srcObject=null}
+function startLock(ms){clearInterval(lockTimer);const end=Date.now()+ms;$('next').disabled=true;
+ lockTimer=setInterval(()=>{const s=Math.ceil((end-Date.now())/1000);
+  if(s<=0){clearInterval(lockTimer);$('next').disabled=false;$('next').textContent='Next'}else $('next').textContent='Next ('+s+')'},250)}
+$('next').onclick=()=>socket.emit('next');
+$('report').onclick=()=>{if(confirm('Report this person and disconnect?'))socket.emit('report')};
+$('blur').onclick=()=>$('remote').classList.toggle('blur');
+$('send').onclick=()=>{const t=$('msg').value.trim();if(!t)return;socket.emit('chat',t);log(t,true);$('msg').value=''};
+$('msg').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
+</script></main></body></html>
