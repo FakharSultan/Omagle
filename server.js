@@ -16,6 +16,7 @@ app.get('/ice', async (_, res) => {
     res.json(await r.json());
   } catch { res.json({}); }
 });
+app.get('/terms', (_, res) => res.sendFile(__dirname + '/terms.html'));
 app.get('/config', (_, res) => res.json({ siteKey: process.env.TURNSTILE_SITE_KEY || '' }));
 
 const LOCK_MS = 15000, IDLE_MS = 90000, MAX_PER_IP = 2, BAN_MS = 3600000;
